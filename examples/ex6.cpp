@@ -78,7 +78,7 @@ int main(int argc, char *argv[])
                   "Enable or disable GLVis visualization.");
    args.AddOption(&diagnostic, "-diagnostic", "--diagnostic", "-no-diagnostic",
                   "--no-diagnostic",
-                  "Enable AMR quality verification diagnostics.");
+                  "Enable AMR diagnostic output (refinement markers, estimator state, solver stats).");
    args.Parse();
    if (!args.Good())
    {
@@ -214,55 +214,27 @@ int main(int argc, char *argv[])
       a.FormLinearSystem(ess_tdof_list, x, b, A, X, B, copy_interior);
 
       // 17. Solve the linear system A X = B.
-      IterativeSolverStats pcg_stats;
+      IterativeSolverStats stats;
+      IterativeSolverStats *stats_ptr = diagnostic ? &stats : nullptr;
+
       if (!pa)
       {
 #ifndef MFEM_USE_SUITESPARSE
          // Use a simple symmetric Gauss-Seidel preconditioner with PCG.
          GSSmoother M((SparseMatrix&)(*A));
-         if (diagnostic)
-         {
-            PCG(*A, M, B, X, &pcg_stats, 3, 200, 1e-12, 0.0);
-         }
-         else
-         {
-            PCG(*A, M, B, X, 3, 200, 1e-12, 0.0);
-         }
+         PCG(*A, M, B, X, stats_ptr, 3, 200, 1e-12, 0.0);
 #else
          // If MFEM was compiled with SuiteSparse, use UMFPACK to solve the system.
          UMFPackSolver umf_solver;
          umf_solver.Control[UMFPACK_ORDERING] = UMFPACK_ORDERING_METIS;
          umf_solver.SetOperator(*A);
          umf_solver.Mult(B, X);
-         if (diagnostic)
-         {
-            pcg_stats.num_iterations = 1;
-            pcg_stats.converged = true;
-            pcg_stats.initial_norm = -1.0;
-            pcg_stats.final_norm = -1.0;
-         }
 #endif
       }
       else // Diagonal preconditioning in partial assembly mode.
       {
          OperatorJacobiSmoother M(a, ess_tdof_list);
-         if (diagnostic)
-         {
-            PCG(*A, M, B, X, &pcg_stats, 3, 2000, 1e-12, 0.0);
-         }
-         else
-         {
-            PCG(*A, M, B, X, 3, 2000, 1e-12, 0.0);
-         }
-      }
-
-      if (diagnostic)
-      {
-         cout << "\n[DIAGNOSTIC] Solver Statistics:" << endl;
-         cout << "  Iterations: " << pcg_stats.num_iterations << endl;
-         cout << "  Converged: " << (pcg_stats.converged ? "true" : "false") << endl;
-         cout << "  Initial norm: " << pcg_stats.initial_norm << endl;
-         cout << "  Final norm: " << pcg_stats.final_norm << endl;
+         PCG(*A, M, B, X, stats_ptr, 3, 2000, 1e-12, 0.0);
       }
 
       // 18. After solving the linear system, reconstruct the solution as a
@@ -280,13 +252,6 @@ int main(int argc, char *argv[])
       if (cdofs > max_dofs)
       {
          cout << "Reached the maximum number of dofs. Stop." << endl;
-         if (diagnostic)
-         {
-            cout << "\n[DIAGNOSTIC] Estimator State (before exit):" << endl;
-            cout << "  Mesh sequence: " << mesh.GetSequence() << endl;
-            cout << "  Estimator sequence: " << estimator->GetCurrentSequence() << endl;
-            cout << "  Is stale (mesh modified): " << (estimator->IsMeshModified() ? "true" : "false") << endl;
-         }
          break;
       }
 
@@ -294,20 +259,12 @@ int main(int argc, char *argv[])
       //     estimator to obtain element errors, then it selects elements to be
       //     refined and finally it modifies the mesh. The Stop() method can be
       //     used to determine if a stopping criterion was met.
-      if (diagnostic)
-      {
-         cout << "\n[DIAGNOSTIC] Before Refinement:" << endl;
-         cout << "  Mesh sequence: " << mesh.GetSequence() << endl;
-         cout << "  Estimator sequence: " << estimator->GetCurrentSequence() << endl;
-         cout << "  Is stale (mesh modified): " << (estimator->IsMeshModified() ? "true" : "false") << endl;
-      }
-
       refiner.Apply(mesh);
 
       if (diagnostic)
       {
          const Array<Refinement> &marked = refiner.GetMarkedElements();
-         cout << "\n[DIAGNOSTIC] After Refinement:" << endl;
+         cout << "\n  [AMR Diagnostic] Iteration " << it << endl;
          cout << "  Mesh sequence: " << mesh.GetSequence() << endl;
          cout << "  Estimator sequence: " << estimator->GetCurrentSequence() << endl;
          cout << "  Is stale (mesh modified): " << (estimator->IsMeshModified() ? "true" : "false") << endl;
