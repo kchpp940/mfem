@@ -186,6 +186,15 @@ ex1p-test-ceed: ex1p
 test-par-YES: ex1p-test-ceed
 endif
 
+# Testing: AMR Quality Verification Diagnostic Targets
+# These targets verify the diagnostic interfaces added for AMR quality checks.
+# Run with: make test-amr-diagnostic
+ex6-test-seq-diagnostic: ex6
+	@$(call mfem-test,$<,, AMR Diagnostic Serial example,-diagnostic -md 500)
+
+.PHONY: test-amr-diagnostic
+test-amr-diagnostic: ex6-test-seq-diagnostic
+
 # Testing: "test" target and mfem-test* variables are defined in config/test.mk
 
 # Generate an error message if the MFEM library is not built and exit

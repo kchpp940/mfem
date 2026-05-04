@@ -252,12 +252,34 @@ public:
    /// Get the threshold used in the last Apply() call.
    real_t GetThreshold() const { return threshold; }
 
-   /// Get the marked elements from the last Apply() or MarkWithoutRefining() call.
-   /** Returns a const reference to the array of Refinement objects that were
-       marked for refinement in the last call to Apply() or MarkWithoutRefining().
-       The array is valid until the next call to Apply(), MarkWithoutRefining(),
-       or Reset(). */
-   const Array<Refinement>& GetMarkedElements() const { return marked_elements; }
+   /// @name Diagnostic interface for AMR quality verification
+   ///@{
+
+   /** @brief Get a const reference to the marked elements array from the last
+       Apply() or MarkWithoutRefining() call.
+
+       This allows diagnostic code to inspect which elements were marked for
+       refinement without modifying the internal state. Useful for verifying
+       that the refinement marking logic is working correctly during AMR loops.
+
+       @return Const reference to the Array of Refinement objects.
+       @note The returned reference is only valid until the next call to Apply()
+             or MarkWithoutRefining(). */
+   const Array<Refinement> &GetMarkedElements() const { return marked_elements; }
+
+   /** @brief Get a const reference to the associated ErrorEstimator.
+
+       This allows diagnostic code to inspect the estimator's state (e.g.,
+       current mesh sequence, stale status) during AMR loops.
+
+       @return Const reference to the ErrorEstimator. */
+   const ErrorEstimator &GetEstimator() const { return estimator; }
+
+   /** @brief Get a non-const reference to the associated ErrorEstimator.
+       @return Reference to the ErrorEstimator. */
+   ErrorEstimator &GetEstimator() { return estimator; }
+
+   ///@}
 
    /// Reset the associated estimator.
    void Reset() override;

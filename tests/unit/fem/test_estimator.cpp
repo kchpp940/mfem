@@ -720,3 +720,204 @@ TEST_CASE("Kelly Error Estimator on 3D NCMesh",
 }
 
 #endif
+
+TEST_CASE("AMR Quality Verification: ErrorEstimator Diagnostic Interface",
+          "[AMR], [Estimator]")
+{
+   const auto order = GENERATE(1, 2);
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+
+   H1_FECollection fe_coll(order, mesh.Dimension());
+   FiniteElementSpace fespace(&mesh, &fe_coll);
+
+   FunctionCoefficient u_analytic(testhelper::SinXSinY);
+   GridFunction u_gf(&fespace);
+   u_gf.ProjectCoefficient(u_analytic);
+
+   DiffusionIntegrator di;
+   auto flux_fes = new FiniteElementSpace(&mesh, &fe_coll, mesh.SpaceDimension());
+   ZienkiewiczZhuEstimator estimator(di, u_gf, flux_fes);
+
+   SECTION("GetCurrentSequence returns valid sequence after estimation")
+   {
+      estimator.GetLocalErrors();
+      long seq = estimator.GetCurrentSequence();
+      REQUIRE(seq >= 0);
+      REQUIRE(seq == mesh.GetSequence());
+   }
+
+   SECTION("IsMeshModified returns false immediately after estimation")
+   {
+      estimator.GetLocalErrors();
+      REQUIRE(estimator.IsMeshModified() == false);
+   }
+
+   SECTION("IsMeshModified returns true after mesh modification")
+   {
+      estimator.GetLocalErrors();
+      long seq_before = estimator.GetCurrentSequence();
+
+      mesh.UniformRefinement();
+      long seq_after = mesh.GetSequence();
+
+      REQUIRE(seq_after > seq_before);
+      REQUIRE(estimator.IsMeshModified() == true);
+   }
+
+   SECTION("GetCurrentSequence updates after re-estimation on modified mesh")
+   {
+      estimator.GetLocalErrors();
+      long seq1 = estimator.GetCurrentSequence();
+
+      mesh.UniformRefinement();
+      REQUIRE(estimator.IsMeshModified() == true);
+
+      fespace.Update();
+      u_gf.Update();
+      u_gf.ProjectCoefficient(u_analytic);
+
+      estimator.GetLocalErrors();
+      long seq2 = estimator.GetCurrentSequence();
+
+      REQUIRE(seq2 > seq1);
+      REQUIRE(seq2 == mesh.GetSequence());
+      REQUIRE(estimator.IsMeshModified() == false);
+   }
+}
+
+TEST_CASE("AMR Quality Verification: ThresholdRefiner Diagnostic Interface",
+          "[AMR], [Refiner]")
+{
+   const auto order = 1;
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+
+   H1_FECollection fe_coll(order, mesh.Dimension());
+   FiniteElementSpace fespace(&mesh, &fe_coll);
+
+   FunctionCoefficient u_analytic(testhelper::NonsmoothSolutionX);
+   GridFunction u_gf(&fespace);
+   u_gf.ProjectCoefficient(u_analytic);
+
+   DiffusionIntegrator di;
+   auto flux_fes = new FiniteElementSpace(&mesh, &fe_coll, mesh.SpaceDimension());
+   ZienkiewiczZhuEstimator estimator(di, u_gf, flux_fes);
+
+   ThresholdRefiner refiner(estimator);
+   refiner.SetTotalErrorFraction(0.7);
+
+   SECTION("GetMarkedElements returns empty array before Apply")
+   {
+      const Array<Refinement> &marked = refiner.GetMarkedElements();
+      REQUIRE(marked.Size() == 0);
+   }
+
+   SECTION("GetEstimator returns the associated estimator")
+   {
+      const ErrorEstimator &est = refiner.GetEstimator();
+      REQUIRE(&est == &estimator);
+
+      ErrorEstimator &est_nonconst = refiner.GetEstimator();
+      REQUIRE(&est_nonconst == &estimator);
+   }
+
+   SECTION("GetMarkedElements returns elements after Apply")
+   {
+      refiner.Apply(mesh);
+      const Array<Refinement> &marked = refiner.GetMarkedElements();
+      if (refiner.Stop())
+      {
+         REQUIRE(marked.Size() == 0);
+      }
+      else
+      {
+         REQUIRE(marked.Size() > 0);
+         for (int i = 0; i < marked.Size(); i++)
+         {
+            REQUIRE(marked[i].index >= 0);
+         }
+      }
+   }
+}
+
+TEST_CASE("AMR Quality Verification: IterativeSolverStats Interface",
+          "[AMR], [Solver]")
+{
+   const int n = 10;
+   SparseMatrix A(n, n);
+   Vector b(n);
+   Vector x(n);
+
+   for (int i = 0; i < n; i++)
+   {
+      A.Set(i, i, 2.0);
+      if (i > 0) { A.Set(i, i-1, -1.0); }
+      if (i < n-1) { A.Set(i, i+1, -1.0); }
+      b(i) = 1.0;
+      x(i) = 0.0;
+   }
+   A.Finalize();
+
+   SECTION("IterativeSolverStats default values")
+   {
+      IterativeSolverStats stats;
+      REQUIRE(stats.num_iterations == -1);
+      REQUIRE(stats.converged == false);
+      REQUIRE(stats.initial_norm == -1.0);
+      REQUIRE(stats.final_norm == -1.0);
+   }
+
+   SECTION("IterativeSolverStats Reset")
+   {
+      IterativeSolverStats stats;
+      stats.num_iterations = 5;
+      stats.converged = true;
+      stats.initial_norm = 1.0;
+      stats.final_norm = 1e-6;
+
+      stats.Reset();
+      REQUIRE(stats.num_iterations == -1);
+      REQUIRE(stats.converged == false);
+      REQUIRE(stats.initial_norm == -1.0);
+      REQUIRE(stats.final_norm == -1.0);
+   }
+
+   SECTION("PCG with stats output")
+   {
+      GSSmoother M(A);
+      IterativeSolverStats stats;
+
+      PCG(A, M, b, x, &stats, 0, 200, 1e-12, 0.0);
+
+      REQUIRE(stats.num_iterations > 0);
+      REQUIRE(stats.converged == true);
+      REQUIRE(stats.initial_norm > 0.0);
+      REQUIRE(stats.final_norm >= 0.0);
+      REQUIRE(stats.final_norm < stats.initial_norm);
+   }
+
+   SECTION("PCG without stats output")
+   {
+      GSSmoother M(A);
+      x = 0.0;
+
+      PCG(A, M, b, x, 0, 200, 1e-12, 0.0);
+
+      for (int i = 0; i < n; i++)
+      {
+         REQUIRE(std::abs(x(i)) > 0.0);
+      }
+   }
+
+   SECTION("CG with stats output")
+   {
+      x = 0.0;
+      IterativeSolverStats stats;
+
+      CG(A, b, x, &stats, 0, 200, 1e-12, 0.0);
+
+      REQUIRE(stats.num_iterations > 0);
+      REQUIRE(stats.converged == true);
+      REQUIRE(stats.initial_norm > 0.0);
+      REQUIRE(stats.final_norm >= 0.0);
+   }
+}
