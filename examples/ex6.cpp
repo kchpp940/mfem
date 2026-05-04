@@ -57,6 +57,7 @@ int main(int argc, char *argv[])
    int max_dofs = 50000;
    bool LSZZ = false;
    bool visualization = true;
+   bool diagnostics = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_file, "-m", "--mesh",
@@ -75,6 +76,9 @@ int main(int argc, char *argv[])
    args.AddOption(&visualization, "-vis", "--visualization", "-no-vis",
                   "--no-visualization",
                   "Enable or disable GLVis visualization.");
+   args.AddOption(&diagnostics, "-diag", "--diagnostics", "-no-diag",
+                  "--no-diagnostics",
+                  "Enable AMR diagnostics output (marked elements, solver stats, etc.).");
    args.Parse();
    if (!args.Good())
    {
@@ -182,9 +186,13 @@ int main(int argc, char *argv[])
 
    // 12. The main AMR loop. In each iteration we solve the problem on the
    //     current mesh, visualize the solution, and refine the mesh.
+   IterativeSolverStats solver_stats;
    for (int it = 0; ; it++)
    {
       int cdofs = fespace.GetTrueVSize();
+      int nelements = mesh.GetNE();
+      long mesh_seq_before = mesh.GetSequence();
+
       cout << "\nAMR iteration " << it << endl;
       cout << "Number of unknowns: " << cdofs << endl;
 
@@ -210,12 +218,24 @@ int main(int argc, char *argv[])
       a.FormLinearSystem(ess_tdof_list, x, b, A, X, B, copy_interior);
 
       // 17. Solve the linear system A X = B.
+      if (diagnostics)
+      {
+         solver_stats.Reset();
+      }
+
       if (!pa)
       {
 #ifndef MFEM_USE_SUITESPARSE
          // Use a simple symmetric Gauss-Seidel preconditioner with PCG.
          GSSmoother M((SparseMatrix&)(*A));
-         PCG(*A, M, B, X, 3, 200, 1e-12, 0.0);
+         if (diagnostics)
+         {
+            PCG(*A, M, B, X, &solver_stats, 3, 200, 1e-12, 0.0);
+         }
+         else
+         {
+            PCG(*A, M, B, X, 3, 200, 1e-12, 0.0);
+         }
 #else
          // If MFEM was compiled with SuiteSparse, use UMFPACK to solve the system.
          UMFPackSolver umf_solver;
@@ -227,7 +247,14 @@ int main(int argc, char *argv[])
       else // Diagonal preconditioning in partial assembly mode.
       {
          OperatorJacobiSmoother M(a, ess_tdof_list);
-         PCG(*A, M, B, X, 3, 2000, 1e-12, 0.0);
+         if (diagnostics)
+         {
+            PCG(*A, M, B, X, &solver_stats, 3, 2000, 1e-12, 0.0);
+         }
+         else
+         {
+            PCG(*A, M, B, X, 3, 2000, 1e-12, 0.0);
+         }
       }
 
       // 18. After solving the linear system, reconstruct the solution as a
@@ -242,6 +269,15 @@ int main(int argc, char *argv[])
          sol_sock << "solution\n" << mesh << x << flush;
       }
 
+      if (diagnostics && solver_stats.num_iterations >= 0)
+      {
+         cout << "  [Diagnostics] Solver: iterations=" << solver_stats.num_iterations
+              << ", converged=" << (solver_stats.converged ? "yes" : "no")
+              << ", initial_norm=" << solver_stats.initial_norm
+              << ", final_norm=" << solver_stats.final_norm
+              << ", rel_norm=" << solver_stats.GetFinalRelNorm() << endl;
+      }
+
       if (cdofs > max_dofs)
       {
          cout << "Reached the maximum number of dofs. Stop." << endl;
@@ -252,11 +288,51 @@ int main(int argc, char *argv[])
       //     estimator to obtain element errors, then it selects elements to be
       //     refined and finally it modifies the mesh. The Stop() method can be
       //     used to determine if a stopping criterion was met.
+      if (diagnostics)
+      {
+         cout << "  [Diagnostics] Before refinement: elements=" << nelements
+              << ", mesh_sequence=" << mesh_seq_before
+              << ", estimator_sequence=" << estimator->GetCurrentSequence()
+              << ", estimator_outdated=" << (estimator->IsMeshModified() ? "yes" : "no") << endl;
+      }
+
       refiner.Apply(mesh);
       if (refiner.Stop())
       {
          cout << "Stopping criterion satisfied. Stop." << endl;
          break;
+      }
+
+      // Access the marked elements using the new API
+      const Array<Refinement>& marked_elems = refiner.GetMarkedElements();
+      long long num_marked = refiner.GetNumMarkedElements();
+      real_t threshold_used = refiner.GetThreshold();
+      long mesh_seq_after = mesh.GetSequence();
+
+      if (diagnostics)
+      {
+         cout << "  [Diagnostics] Refinement: marked_elements=" << num_marked
+              << ", threshold=" << threshold_used << endl;
+         if (marked_elems.Size() > 0 && marked_elems.Size() <= 10)
+         {
+            cout << "  [Diagnostics] Marked element indices: ";
+            for (int i = 0; i < marked_elems.Size(); i++)
+            {
+               if (i > 0) cout << ", ";
+               cout << marked_elems[i].index;
+            }
+            cout << endl;
+         }
+         else if (marked_elems.Size() > 10)
+         {
+            cout << "  [Diagnostics] First 10 marked element indices: ";
+            for (int i = 0; i < 10; i++)
+            {
+               if (i > 0) cout << ", ";
+               cout << marked_elems[i].index;
+            }
+            cout << ", ... (total " << marked_elems.Size() << " elements)" << endl;
+         }
       }
 
       // 21. Update the space to reflect the new state of the mesh. Also,
@@ -272,6 +348,18 @@ int main(int argc, char *argv[])
       //     changed.
       a.Update();
       b.Update();
+
+      if (diagnostics)
+      {
+         int new_nelements = mesh.GetNE();
+         int new_cdofs = fespace.GetTrueVSize();
+         cout << "  [Diagnostics] After refinement: elements=" << new_nelements
+              << " (" << (new_nelements - nelements) << " added)"
+              << ", dofs=" << new_cdofs
+              << " (" << (new_cdofs - cdofs) << " added)"
+              << ", mesh_sequence=" << mesh_seq_after
+              << ", estimator_outdated=" << (estimator->IsMeshModified() ? "yes" : "no") << endl;
+      }
    }
 
    delete estimator;

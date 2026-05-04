@@ -1080,6 +1080,55 @@ void PCG(const Operator &A, Solver &B, const Vector &b, Vector &x,
    pcg.Mult(b, x);
 }
 
+void CG(const Operator &A, const Vector &b, Vector &x,
+        IterativeSolverStats *stats,
+        int print_iter, int max_num_iter,
+        real_t RTOLERANCE, real_t ATOLERANCE)
+{
+   MFEM_PERF_FUNCTION;
+
+   CGSolver cg;
+   cg.SetPrintLevel(print_iter);
+   cg.SetMaxIter(max_num_iter);
+   cg.SetRelTol(sqrt(RTOLERANCE));
+   cg.SetAbsTol(sqrt(ATOLERANCE));
+   cg.SetOperator(A);
+   cg.Mult(b, x);
+
+   if (stats)
+   {
+      stats->num_iterations = cg.GetNumIterations();
+      stats->converged = cg.GetConverged();
+      stats->initial_norm = cg.GetInitialNorm();
+      stats->final_norm = cg.GetFinalNorm();
+   }
+}
+
+void PCG(const Operator &A, Solver &B, const Vector &b, Vector &x,
+         IterativeSolverStats *stats,
+         int print_iter, int max_num_iter,
+         real_t RTOLERANCE, real_t ATOLERANCE)
+{
+   MFEM_PERF_FUNCTION;
+
+   CGSolver pcg;
+   pcg.SetPrintLevel(print_iter);
+   pcg.SetMaxIter(max_num_iter);
+   pcg.SetRelTol(sqrt(RTOLERANCE));
+   pcg.SetAbsTol(sqrt(ATOLERANCE));
+   pcg.SetOperator(A);
+   pcg.SetPreconditioner(B);
+   pcg.Mult(b, x);
+
+   if (stats)
+   {
+      stats->num_iterations = pcg.GetNumIterations();
+      stats->converged = pcg.GetConverged();
+      stats->initial_norm = pcg.GetInitialNorm();
+      stats->final_norm = pcg.GetFinalNorm();
+   }
+}
+
 
 inline void GeneratePlaneRotation(real_t &dx, real_t &dy,
                                   real_t &cs, real_t &sn)

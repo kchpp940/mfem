@@ -655,6 +655,50 @@ void PCG(const Operator &A, Solver &B, const Vector &b, Vector &x,
          int print_iter = 0, int max_num_iter = 1000,
          real_t RTOLERANCE = 1e-12, real_t ATOLERANCE = 1e-24);
 
+/** @brief Statistics from an iterative solver run.
+    This structure captures the key diagnostic information from an iterative
+    solver solve, including iteration count, convergence status, and residual
+    norms. Useful for AMR loops and diagnostic analysis. */
+struct IterativeSolverStats
+{
+   int num_iterations = -1;    ///< Number of iterations taken
+   bool converged = false;      ///< Whether the solver converged
+   real_t initial_norm = -1.0;  ///< Initial residual norm
+   real_t final_norm = -1.0;    ///< Final residual norm
+
+   /// Return the final relative residual norm (final_norm / initial_norm)
+   real_t GetFinalRelNorm() const
+   {
+      if (initial_norm <= 0.0) { return -1.0; }
+      return final_norm / initial_norm;
+   }
+
+   /// Reset all values to default (unset) state
+   void Reset()
+   {
+      num_iterations = -1;
+      converged = false;
+      initial_norm = -1.0;
+      final_norm = -1.0;
+   }
+};
+
+/// Conjugate gradient method with statistics output. (tolerances are squared)
+/** @param stats Optional output pointer to capture solver statistics.
+    If NULL, behaves identically to the standard CG() function. */
+void CG(const Operator &A, const Vector &b, Vector &x,
+        IterativeSolverStats *stats,
+        int print_iter = 0, int max_num_iter = 1000,
+        real_t RTOLERANCE = 1e-12, real_t ATOLERANCE = 1e-24);
+
+/// Preconditioned conjugate gradient method with statistics output. (tolerances are squared)
+/** @param stats Optional output pointer to capture solver statistics.
+    If NULL, behaves identically to the standard PCG() function. */
+void PCG(const Operator &A, Solver &B, const Vector &b, Vector &x,
+         IterativeSolverStats *stats,
+         int print_iter = 0, int max_num_iter = 1000,
+         real_t RTOLERANCE = 1e-12, real_t ATOLERANCE = 1e-24);
+
 
 /// GMRES method
 class GMRESSolver : public IterativeSolver

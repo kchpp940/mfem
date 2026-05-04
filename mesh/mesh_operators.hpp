@@ -252,6 +252,13 @@ public:
    /// Get the threshold used in the last Apply() call.
    real_t GetThreshold() const { return threshold; }
 
+   /// Get the marked elements from the last Apply() or MarkWithoutRefining() call.
+   /** Returns a const reference to the array of Refinement objects that were
+       marked for refinement in the last call to Apply() or MarkWithoutRefining().
+       The array is valid until the next call to Apply(), MarkWithoutRefining(),
+       or Reset(). */
+   const Array<Refinement>& GetMarkedElements() const { return marked_elements; }
+
    /// Reset the associated estimator.
    void Reset() override;
 

@@ -37,6 +37,16 @@ public:
 
     At a minimum, an ErrorEstimator must be able compute one non-negative real
     (double) number for each element in the Mesh.
+
+    Error estimators track the mesh sequence number to determine when estimates
+    need to be recomputed. When the mesh is modified (e.g., during AMR), the
+    sequence number increases, and the next call to GetLocalErrors() will
+    trigger a recomputation.
+
+    @note The lazy evaluation pattern means:
+    - GetLocalErrors() computes estimates only when the mesh has changed
+    - Reset() forces recomputation on the next GetLocalErrors() call
+    - Use IsMeshModified() to check if estimates will be recomputed
  */
 class ErrorEstimator : public AbstractErrorEstimator
 {
@@ -47,6 +57,9 @@ public:
    virtual real_t GetTotalError() const { return 0.0; }
 
    /// Get a Vector with all element errors.
+   /** This method uses lazy evaluation: estimates are recomputed only when
+       the mesh has been modified (detected via sequence number comparison)
+       or when Reset() was called. */
    virtual const Vector &GetLocalErrors() = 0;
 
    /// Force recomputation of the estimates on the next call to GetLocalErrors.
@@ -54,6 +67,25 @@ public:
 
    /// Destruct the error estimator
    virtual ~ErrorEstimator() { }
+
+   /// @name Status Query Methods (for diagnostic purposes)
+   /// These methods allow callers to inspect the internal state of the
+   /// error estimator, particularly useful for understanding the lazy
+   /// evaluation and refresh timing during AMR cycles.
+   /// @{
+
+   /// Check if the mesh has been modified since the last estimate.
+   /** Returns true if the next call to GetLocalErrors() will trigger a
+       recomputation of the error estimates. This can be used for diagnostic
+       purposes or to understand the refresh timing. */
+   virtual bool IsMeshModified() const { return false; }
+
+   /// Get the current sequence number tracked by this estimator.
+   /** The sequence number corresponds to the mesh state when estimates were
+       last computed. Compare with Mesh::GetSequence() to check for updates. */
+   virtual long GetCurrentSequence() const { return -1; }
+
+   /// @}
 };
 
 
@@ -104,7 +136,7 @@ protected:
    bool own_flux_fes; ///< Ownership flag for flux_space.
 
    /// Check if the mesh of the solution was modified.
-   bool MeshIsModified()
+   bool MeshIsModified() const
    {
       long mesh_sequence = solution.FESpace()->GetMesh()->GetSequence();
       MFEM_ASSERT(mesh_sequence >= current_sequence, "");
@@ -193,6 +225,12 @@ public:
    /// Reset the error estimator.
    void Reset() override { current_sequence = -1; }
 
+   /// Check if the mesh has been modified since the last estimate.
+   bool IsMeshModified() const override { return MeshIsModified(); }
+
+   /// Get the current sequence number tracked by this estimator.
+   long GetCurrentSequence() const override { return current_sequence; }
+
    /** @brief Destroy a ZienkiewiczZhuEstimator object. Destroys, if owned, the
        FiniteElementSpace, flux_space. */
    virtual ~ZienkiewiczZhuEstimator()
@@ -252,7 +290,7 @@ protected:
    bool with_coeff;
 
    /// Check if the mesh of the solution was modified.
-   bool MeshIsModified()
+   bool MeshIsModified() const
    {
       long mesh_sequence = solution.FESpace()->GetMesh()->GetSequence();
       MFEM_ASSERT(mesh_sequence >= current_sequence, "");
@@ -310,6 +348,12 @@ public:
    /// Reset the error estimator.
    void Reset() override { current_sequence = -1; }
 
+   /// Check if the mesh has been modified since the last estimate.
+   bool IsMeshModified() const override { return MeshIsModified(); }
+
+   /// Get the current sequence number tracked by this estimator.
+   long GetCurrentSequence() const override { return current_sequence; }
+
    virtual ~LSZienkiewiczZhuEstimator() { }
 };
 
@@ -345,7 +389,7 @@ protected:
    bool own_flux_fes; ///< Ownership flag for flux_space and smooth_flux_space.
 
    /// Check if the mesh of the solution was modified.
-   bool MeshIsModified()
+   bool MeshIsModified() const
    {
       long mesh_sequence = solution.FESpace()->GetMesh()->GetSequence();
       MFEM_ASSERT(mesh_sequence >= current_sequence, "");
@@ -423,6 +467,12 @@ public:
    /// Reset the error estimator.
    void Reset() override { current_sequence = -1; }
 
+   /// Check if the mesh has been modified since the last estimate.
+   bool IsMeshModified() const override { return MeshIsModified(); }
+
+   /// Get the current sequence number tracked by this estimator.
+   long GetCurrentSequence() const override { return current_sequence; }
+
    /** @brief Destroy a L2ZienkiewiczZhuEstimator object. Destroys, if owned,
        the FiniteElementSpace, flux_space. */
    virtual ~L2ZienkiewiczZhuEstimator()
@@ -459,7 +509,7 @@ protected:
    GridFunction * sol;
 
    /// Check if the mesh of the solution was modified.
-   bool MeshIsModified()
+   bool MeshIsModified() const
    {
       long mesh_sequence = sol->FESpace()->GetMesh()->GetSequence();
       MFEM_ASSERT(mesh_sequence >= current_sequence, "");
@@ -506,6 +556,12 @@ public:
 
    /// Reset the error estimator.
    void Reset() override { current_sequence = -1; }
+
+   /// Check if the mesh has been modified since the last estimate.
+   bool IsMeshModified() const override { return MeshIsModified(); }
+
+   /// Get the current sequence number tracked by this estimator.
+   long GetCurrentSequence() const override { return current_sequence; }
 
    /// Get a Vector with all element errors.
    const Vector &GetLocalErrors() override
@@ -603,7 +659,7 @@ private:
 #endif
 
    /// Check if the mesh of the solution was modified.
-   bool MeshIsModified()
+   bool MeshIsModified() const
    {
       long mesh_sequence = solution->FESpace()->GetMesh()->GetSequence();
       MFEM_ASSERT(mesh_sequence >= current_sequence,
@@ -660,6 +716,12 @@ public:
 
    /// Reset the error estimator.
    void Reset() override { current_sequence = -1; };
+
+   /// Check if the mesh has been modified since the last estimate.
+   bool IsMeshModified() const override { return MeshIsModified(); }
+
+   /// Get the current sequence number tracked by this estimator.
+   long GetCurrentSequence() const override { return current_sequence; }
 
    real_t GetTotalError() const override { return total_error; }
 
