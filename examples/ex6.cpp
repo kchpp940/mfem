@@ -16,16 +16,6 @@
 //               ex6 -m ../data/amr-quad.mesh
 //               ex6 -m ../data/inline-segment.mesh -o 1 -md 100
 //
-// AMR Quality Diagnostic sample runs:
-//               ex6 -m ../data/star.mesh -diagnostic
-//               ex6 -m ../data/star.mesh -diagnostic -strict
-//               ex6 -m ../data/star.mesh -diagnostic -diagnostic-level 2
-//
-// AMR Strict Mode with custom thresholds (for testing failure):
-//               ex6 -m ../data/star.mesh -diagnostic -strict -max-dof-growth 2.0
-//               ex6 -m ../data/star.mesh -diagnostic -strict -max-aspect-ratio 1.5
-//               ex6 -m ../data/star.mesh -diagnostic -strict -max-iter-increase 2
-//
 // Device sample runs:
 //               ex6 -pa -d cuda
 //               ex6 -pa -d occa-cuda
@@ -48,15 +38,6 @@
 //               from coarse to fine meshes, as well as persistent GLVis
 //               visualization are also illustrated.
 //
-//               This example also demonstrates the AMR Quality Diagnostic
-//               capability, which can be enabled with the -diagnostic flag.
-//               The diagnostic provides statistics on:
-//               - Mesh element quality (aspect ratio, skewness, volume)
-//               - Local error indicators
-//               - Boundary region refinement ratio
-//               - Degrees of freedom (DOF) changes
-//               - Solver convergence behavior
-//
 //               We recommend viewing Example 1 before viewing this example.
 
 #include "mfem.hpp"
@@ -76,16 +57,6 @@ int main(int argc, char *argv[])
    int max_dofs = 50000;
    bool LSZZ = false;
    bool visualization = true;
-   bool amr_diagnostic = false;
-   bool strict_mode = false;
-   int diagnostic_level = 1;
-
-   // Strict mode thresholds (default values from AMRDiagnosticConfig)
-   double max_allowed_aspect_ratio = 50.0;
-   double max_poor_quality_fraction = 0.1;
-   double max_dof_growth_per_step = 5.0;
-   int max_iteration_increase = 50;
-   double poor_quality_threshold = 10.0;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_file, "-m", "--mesh",
@@ -104,35 +75,6 @@ int main(int argc, char *argv[])
    args.AddOption(&visualization, "-vis", "--visualization", "-no-vis",
                   "--no-visualization",
                   "Enable or disable GLVis visualization.");
-   args.AddOption(&amr_diagnostic, "-diagnostic", "-no-diagnostic",
-                  "--no-diagnostic",
-                  "Enable AMR quality diagnostic reporting.");
-   args.AddOption(&strict_mode, "-strict", "-no-strict",
-                  "--no-strict",
-                  "Enable strict mode: fail if quality thresholds are exceeded. "
-                  "Requires -diagnostic.");
-   args.AddOption(&diagnostic_level, "-diagnostic-level",
-                  "Diagnostic output level: 0=none, 1=summary (default), 2=detailed.");
-
-   // Strict mode threshold options
-   args.AddOption(&max_allowed_aspect_ratio, "-max-aspect-ratio",
-                  "Strict mode: maximum allowed element aspect ratio (default: 50.0). "
-                  "Use with -strict.");
-   args.AddOption(&max_poor_quality_fraction, "-max-poor-quality-fraction",
-                  "Strict mode: maximum fraction of poor quality elements "
-                  "(default: 0.1 = 10%). Use with -strict.");
-   args.AddOption(&max_dof_growth_per_step, "-max-dof-growth",
-                  "Strict mode: maximum DOF growth factor per AMR step (default: 5.0). "
-                  "Use with -strict. Use small values like 2.0 to trigger failures "
-                  "for testing.");
-   args.AddOption(&max_iteration_increase, "-max-iter-increase",
-                  "Strict mode: maximum solver iteration increase per AMR step "
-                  "(default: 50). Use with -strict.");
-   args.AddOption(&poor_quality_threshold, "-poor-quality-threshold",
-                  "Threshold for counting 'poor quality' elements based on aspect "
-                  "ratio (default: 10.0). Elements with aspect ratio > this value "
-                  "are counted as poor quality.");
-
    args.Parse();
    if (!args.Good())
    {
@@ -238,42 +180,6 @@ int main(int argc, char *argv[])
    ThresholdRefiner refiner(*estimator);
    refiner.SetTotalErrorFraction(0.7);
 
-   // 11b. Set up AMR Quality Diagnostic if enabled.
-   AMRQualityDiagnostic diagnostic;
-   AMRDiagnosticConfig diag_config;
-   if (amr_diagnostic)
-   {
-      diag_config.print_level = diagnostic_level;
-      diag_config.strict_mode = strict_mode;
-
-      // Apply custom strict mode thresholds if specified
-      diag_config.max_allowed_aspect_ratio = max_allowed_aspect_ratio;
-      diag_config.max_poor_quality_fraction = max_poor_quality_fraction;
-      diag_config.max_dof_growth_per_step = max_dof_growth_per_step;
-      diag_config.max_iteration_increase = max_iteration_increase;
-      diag_config.poor_quality_aspect_ratio_threshold = poor_quality_threshold;
-
-      diagnostic.SetConfig(diag_config);
-      if (strict_mode)
-      {
-         cout << "\n========================================================================" << endl;
-         cout << "           AMR Quality Diagnostic: Strict Mode Enabled" << endl;
-         cout << "========================================================================" << endl;
-         cout << "  Max allowed aspect ratio:     " << max_allowed_aspect_ratio << endl;
-         cout << "  Max poor quality fraction:    " << max_poor_quality_fraction << endl;
-         cout << "  Max DOF growth per step:      " << max_dof_growth_per_step << endl;
-         cout << "  Max iteration increase:       " << max_iteration_increase << endl;
-         cout << "  Poor quality threshold (AR):  " << poor_quality_threshold << endl;
-         cout << "========================================================================" << endl;
-         cout << "  Solve will terminate if any of the above thresholds are exceeded." << endl;
-         cout << "========================================================================" << endl;
-         cout << endl;
-      }
-   }
-
-   int solver_iterations_before = 0;
-   int solver_iterations_after = 0;
-
    // 12. The main AMR loop. In each iteration we solve the problem on the
    //     current mesh, visualize the solution, and refine the mesh.
    for (int it = 0; ; it++)
@@ -281,16 +187,6 @@ int main(int argc, char *argv[])
       int cdofs = fespace.GetTrueVSize();
       cout << "\nAMR iteration " << it << endl;
       cout << "Number of unknowns: " << cdofs << endl;
-
-      // 12b. Record pre-AMR quality metrics if diagnostic is enabled.
-      if (amr_diagnostic)
-      {
-         diagnostic.RecordBeforeAMR(mesh, &fespace, estimator);
-         if (solver_iterations_before > 0)
-         {
-            diagnostic.RecordSolverBeforeSolve(solver_iterations_before);
-         }
-      }
 
       // 13. Assemble the right-hand side.
       b.Assemble();
@@ -314,63 +210,25 @@ int main(int argc, char *argv[])
       a.FormLinearSystem(ess_tdof_list, x, b, A, X, B, copy_interior);
 
       // 17. Solve the linear system A X = B.
-      solver_iterations_after = 0;
       if (!pa)
       {
 #ifndef MFEM_USE_SUITESPARSE
-         // Use a simple symmetric Gauss-Seidel preconditioner with CG.
+         // Use a simple symmetric Gauss-Seidel preconditioner with PCG.
          GSSmoother M((SparseMatrix&)(*A));
-         if (amr_diagnostic)
-         {
-            CGSolver cg;
-            cg.SetPreconditioner(M);
-            cg.SetOperator(*A);
-            cg.SetRelTol(1e-12);
-            cg.SetAbsTol(0.0);
-            cg.SetMaxIter(200);
-            cg.SetPrintLevel(0);
-            cg.Mult(B, X);
-            solver_iterations_after = cg.GetNumIterations();
-         }
-         else
-         {
-            PCG(*A, M, B, X, 3, 200, 1e-12, 0.0);
-         }
+         PCG(*A, M, B, X, 3, 200, 1e-12, 0.0);
 #else
          // If MFEM was compiled with SuiteSparse, use UMFPACK to solve the system.
          UMFPackSolver umf_solver;
          umf_solver.Control[UMFPACK_ORDERING] = UMFPACK_ORDERING_METIS;
          umf_solver.SetOperator(*A);
          umf_solver.Mult(B, X);
-         solver_iterations_after = 1;
 #endif
       }
       else // Diagonal preconditioning in partial assembly mode.
       {
          OperatorJacobiSmoother M(a, ess_tdof_list);
-         if (amr_diagnostic)
-         {
-            CGSolver cg;
-            cg.SetPreconditioner(M);
-            cg.SetOperator(*A);
-            cg.SetRelTol(1e-12);
-            cg.SetAbsTol(0.0);
-            cg.SetMaxIter(2000);
-            cg.SetPrintLevel(0);
-            cg.Mult(B, X);
-            solver_iterations_after = cg.GetNumIterations();
-         }
-         else
-         {
-            PCG(*A, M, B, X, 3, 2000, 1e-12, 0.0);
-         }
+         PCG(*A, M, B, X, 3, 2000, 1e-12, 0.0);
       }
-
-      if (amr_diagnostic && solver_iterations_after > 0)
-      {
-         cout << "  Solver iterations: " << solver_iterations_after << endl;
-      }
-      solver_iterations_before = solver_iterations_after;
 
       // 18. After solving the linear system, reconstruct the solution as a
       //     finite element GridFunction. Constrained nodes are interpolated
@@ -394,56 +252,11 @@ int main(int argc, char *argv[])
       //     estimator to obtain element errors, then it selects elements to be
       //     refined and finally it modifies the mesh. The Stop() method can be
       //     used to determine if a stopping criterion was met.
-      //
-      // 20b. If diagnostic is enabled, get the marked elements before refining.
-      Array<Refinement> marked_elements;
-      if (amr_diagnostic)
-      {
-         refiner.MarkWithoutRefining(mesh, marked_elements);
-         if (marked_elements.Size() == 0)
-         {
-            cout << "Stopping criterion satisfied. Stop." << endl;
-            break;
-         }
-      }
-
       refiner.Apply(mesh);
       if (refiner.Stop())
       {
          cout << "Stopping criterion satisfied. Stop." << endl;
          break;
-      }
-
-      // 20c. Record post-AMR quality metrics and print report if diagnostic is enabled.
-      if (amr_diagnostic)
-      {
-         diagnostic.RecordAfterAMR(mesh, &fespace, estimator,
-                                   (marked_elements.Size() > 0) ? &marked_elements : nullptr);
-         if (solver_iterations_after > 0)
-         {
-            diagnostic.RecordSolverAfterSolve(solver_iterations_after);
-         }
-
-         if (diagnostic_level >= 2)
-         {
-            diagnostic.PrintReport();
-         }
-         else if (diagnostic_level >= 1)
-         {
-            diagnostic.PrintShortReport();
-         }
-
-         if (strict_mode)
-         {
-            diagnostic.CheckStrictMode();
-            if (!diagnostic.GetLastResult().passed)
-            {
-               cerr << "\n*** AMR Quality Diagnostic Check FAILED ***\n";
-               cerr << "Reason: " << diagnostic.GetFailureReason() << "\n\n";
-               delete estimator;
-               return 2;
-            }
-         }
       }
 
       // 21. Update the space to reflect the new state of the mesh. Also,
